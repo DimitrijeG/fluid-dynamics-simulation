@@ -1,5 +1,7 @@
 # Airflow simulation around 2D airfoil using LBM solver
 
+Target grade: 10
+
 Focus of this project is on simulating airflow dynamics around 2D airfoil (like an airplane wing) in a grid space. This problem belongs to *Computational Fluid Dynamics* (CFD) domain so *Lattice Boltzmann Method* (LBM) can be used as an efficient numerical approach for simulating fluid flow.
 
 ## Theory
