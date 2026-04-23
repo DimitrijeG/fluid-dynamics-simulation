@@ -3,4 +3,14 @@ name = "fluid-dynamics-rs"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "simulate"
+path = "src/bin/simulate.rs"
+
+[[bin]]
+name = "benchmark"
+path = "src/bin/benchmark.rs"
+
 [dependencies]
+clap = { version = "4", features = ["derive"] }
+rayon = "1"
