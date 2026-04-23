@@ -35,7 +35,7 @@ impl SnapshotBuffer {
     pub fn new(nx: usize, ny: usize, steps: usize, save_every: usize, full_precision: bool) -> Self {
         let floats_bytes = if full_precision { 8 } else { 4 };
         let bytes_per_snap = HEADER_SIZE + nx * ny * (3 * floats_bytes + 1);
-        let est_total_mb = (steps / save_every + 1) as f64 * bytes_per_snap as f64 / 1e6;
+        let est_total_mb = ((steps - 1) / save_every + 2) as f64 * bytes_per_snap as f64 / 1e6;
         SnapshotBuffer { entries: Vec::new(), nx, ny, bytes_per_snap, est_total_mb, full_precision }
     }
 
@@ -55,8 +55,13 @@ impl SnapshotBuffer {
     }
 
     pub fn flush(&mut self, obstacle: &[bool], output_dir: &str) -> io::Result<()> {
-        println!("  flushing {} snapshots to disk …", self.entries.len());
         fs::create_dir_all(output_dir)?;
+        let abs_dir = fs::canonicalize(output_dir)
+            .unwrap_or_else(|_| std::path::PathBuf::from(output_dir));
+        // canonicalize on Windows returns \\?\ UNC prefix — strip it for display
+        let abs_dir_str = abs_dir.to_string_lossy();
+        let abs_dir_display = abs_dir_str.strip_prefix(r"\\?\").unwrap_or(&abs_dir_str);
+        println!("  flushing {} snapshots to {}", self.entries.len(), abs_dir_display);
         let nx = self.nx;
         let ny = self.ny;
         let fp = self.full_precision;
@@ -106,8 +111,7 @@ fn write_snapshot(
     Ok(())
 }
 
-/// Read a snapshot back. Returns (step, nx, ny, ux, uy, rho, obstacle).
-/// Auto-detects f32/f64 from the flags field; always returns f64 vectors.
+/// Return (step, nx, ny, ux, uy, rho, obstacle). Auto-detects f32/f64 from flags.
 pub fn read_snapshot(path: &Path) -> io::Result<(usize, usize, usize, Vec<f64>, Vec<f64>, Vec<f64>, Vec<bool>)> {
     let mut f = File::open(path)?;
     let mut header = [0u8; HEADER_SIZE];

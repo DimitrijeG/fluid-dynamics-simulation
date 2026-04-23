@@ -36,11 +36,8 @@ def macroscopic(f: np.ndarray):
 
 
 def equilibrium(rho: np.ndarray, ux: np.ndarray, uy: np.ndarray) -> np.ndarray:
-    # Replace any NaN/inf that crept in from a diverging step before clamping,
-    # otherwise inf*0 = NaN propagates through the entire simulation.
     ux = np.nan_to_num(ux, nan=0.0, posinf=0.0, neginf=0.0)
     uy = np.nan_to_num(uy, nan=0.0, posinf=0.0, neginf=0.0)
-    # clamp speed to keep LBM in the weakly-compressible regime and avoid overflow
     spd = np.sqrt(ux**2 + uy**2)
     scale = np.where(spd > 0.4, 0.4 / np.maximum(spd, 1e-12), 1.0)
     ux = ux * scale
@@ -70,12 +67,12 @@ def step(state: LBMState, cfg: SimulationConfig) -> tuple:
         fn[:, :, OPP[i]] = np.where(state.bounce_masks[i], fp[:, :, i], fn[:, :, OPP[i]])
 
     fn[obs] = 0.0
-    fn[:,  0, :] = fn[:,  1, :]   # bottom zero-gradient
+    fn[:,  0, :] = fn[:,  1, :]  # bottom zero-gradient
     fn[:, -1, :] = fn[:, -2, :]  # top zero-gradient
     fn[0,        :, :] = state.inlet_feq
-    fn[0,   obs[0], :] = 0.0   # inlet
+    fn[0,   obs[0], :] = 0.0     # inlet
     fn[-1,       :, :] = fn[-2, :, :]
-    fn[-1, obs[-1], :] = 0.0   # outlet (zero-gradient)
+    fn[-1, obs[-1], :] = 0.0     # outlet (zero-gradient)
 
     state.f_next, state.f = state.f, state.f_next
     return rho, ux, uy

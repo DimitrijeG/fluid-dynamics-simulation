@@ -78,11 +78,11 @@ def play(directory: str, fps: int = 30):
     step_nums = [int(os.path.splitext(os.path.basename(p))[0].replace("step_", ""))
                  for p in paths]
 
-    print(f"loading {len(paths)} snapshots …")
+    print(f"loading {len(paths)} snapshots ...")
     snaps = [load_snapshot(p) for p in paths]
     speed_max, vlim = _limits(snaps)
 
-    print("pre-rendering …")
+    print("pre-rendering ...")
     frames = [_render(s, speed_max, vlim) for s in snaps]
     del snaps
 
@@ -115,7 +115,7 @@ def animate(directory: str, output_path: str, fps: int = 30):
     step_nums = [int(os.path.splitext(os.path.basename(p))[0].replace("step_", ""))
                  for p in paths]
 
-    print(f"loading {len(paths)} snapshots …")
+    print(f"loading {len(paths)} snapshots ...")
     snaps = [load_snapshot(p) for p in paths]
     speed_max, vlim = _limits(snaps)
 

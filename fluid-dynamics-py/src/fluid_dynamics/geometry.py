@@ -68,7 +68,7 @@ def _outline(M: float, P: float, T: float, n: int = 200) -> np.ndarray:
                             np.concatenate([yu, yl[::-1]])])
 
 
-# ── presets ───────────────────────────────────────────────────────────────────
+# -- presets -------------------------------------------------------------------
 
 def naca0012(nx, ny, **kw): return naca4_obstacle(nx, ny, M=0.00, P=0.0, T=0.12, **kw)
 def naca0015(nx, ny, **kw): return naca4_obstacle(nx, ny, M=0.00, P=0.0, T=0.15, **kw)

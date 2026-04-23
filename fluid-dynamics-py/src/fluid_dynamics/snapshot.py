@@ -14,7 +14,7 @@ import numpy as np
 #   [24..32] ny u64
 #   [32..40] flags u64  (bit 0 = 1 → f64 full precision; 0 → f32)
 #
-# Data (row-major C order, little-endian):
+# Data (row-major, little-endian):
 #   ux       nx*ny × f32 (or f64 if full-precision)
 #   uy       nx*ny × f32 (or f64 if full-precision)
 #   rho      nx*ny × f32 (or f64 if full-precision)
@@ -71,7 +71,7 @@ class SnapshotBuffer:
         self._full_precision = full_precision
         floats_bytes = 8 if full_precision else 4
         self._bytes_per_snap = _HEADER_SIZE + nx * ny * (3 * floats_bytes + 1)
-        self._est_total_mb   = (steps // save_every + 1) * self._bytes_per_snap / 1e6
+        self._est_total_mb   = ((steps - 1) // save_every + 2) * self._bytes_per_snap / 1e6
 
     def add(self, step_num: int, ux: np.ndarray, uy: np.ndarray, rho: np.ndarray) -> None:
         self._buf.append((step_num, ux, uy, rho))
@@ -85,8 +85,9 @@ class SnapshotBuffer:
               f" / ~{self._est_total_mb:.0f} MB estimated total")
 
     def flush(self, obstacle: np.ndarray, output_dir: str) -> None:
-        print(f"  flushing {len(self._buf)} snapshots to disk …")
         os.makedirs(output_dir, exist_ok=True)
+        abs_dir = Path(output_dir).resolve()
+        print(f"  flushing {len(self._buf)} snapshots to {abs_dir}")
         nx, ny = obstacle.shape
         for step_num, ux, uy, rho in self._buf:
             path = Path(output_dir) / f"step_{step_num:06d}.bin"

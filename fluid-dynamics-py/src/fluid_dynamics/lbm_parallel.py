@@ -1,19 +1,26 @@
+import types
 import numpy as np
 from multiprocessing import Pool
 from multiprocessing.shared_memory import SharedMemory
 
 from fluid_dynamics.lbm import CX, CY, OPP, macroscopic, equilibrium, SimulationConfig, init_state
 
-# Per-worker globals - set once by _worker_init, read by _worker_collision/_worker_stream
-_shm_f = _shm_f_post = _shm_f_next = None
-_np_f  = _np_f_post  = _np_f_next  = None
-_obstacle = _bounce_masks = _inlet_feq = _cfg = None
-_nx = _ny = 0
+# Module-level singleton holding all per-worker state.
+# Must be global (not passed per-call) because worker functions must be
+# module-level for pickling on Windows, so their shared-memory references
+# and precomputed arrays can only be reached via module globals.
+_state = types.SimpleNamespace(
+    shm_f=None, shm_f_post=None, shm_f_next=None,
+    f=None,     f_post=None,     f_next=None,
+    obstacle=None, bounce_masks=None, inlet_feq=None,
+    cfg=None, nx=0, ny=0,
+    y_shift={},
+)
 
 
-# ── utilities ─────────────────────────────────────────────────────────────────
+# -- utilities -----------------------------------------------------------------
 
-def compute_slabs(nx: int, P: int) -> list[tuple[int, int]]:
+def _compute_slabs(nx: int, P: int) -> list[tuple[int, int]]:
     """Split [0, nx) into P roughly-equal contiguous slabs."""
     base, extra = nx // P, nx % P
     slabs, start = [], 0
@@ -24,7 +31,7 @@ def compute_slabs(nx: int, P: int) -> list[tuple[int, int]]:
     return slabs
 
 
-# ── worker functions (must be module-level for pickling on Windows) ───────────
+# -- worker functions (must be module-level for pickling on Windows) -----------
 
 def _worker_init(
     shm_f_name: str,
@@ -39,75 +46,90 @@ def _worker_init(
 ) -> None:
     """Attach to shared-memory blocks and deserialise read-only arrays.
     Called once per worker process at Pool creation."""
-    global _shm_f, _shm_f_post, _shm_f_next
-    global _np_f, _np_f_post, _np_f_next
-    global _obstacle, _bounce_masks, _inlet_feq, _cfg, _nx, _ny
+    global _state
 
     shape = (nx, ny, 9)
-    _shm_f      = SharedMemory(name=shm_f_name)
-    _shm_f_post = SharedMemory(name=shm_f_post_name)
-    _shm_f_next = SharedMemory(name=shm_f_next_name)
-    _np_f      = np.ndarray(shape, dtype=np.float64, buffer=_shm_f.buf)
-    _np_f_post = np.ndarray(shape, dtype=np.float64, buffer=_shm_f_post.buf)
-    _np_f_next = np.ndarray(shape, dtype=np.float64, buffer=_shm_f_next.buf)
+    _state.shm_f      = SharedMemory(name=shm_f_name)
+    _state.shm_f_post = SharedMemory(name=shm_f_post_name)
+    _state.shm_f_next = SharedMemory(name=shm_f_next_name)
+    _state.f      = np.ndarray(shape, dtype=np.float64, buffer=_state.shm_f.buf)
+    _state.f_post = np.ndarray(shape, dtype=np.float64, buffer=_state.shm_f_post.buf)
+    _state.f_next = np.ndarray(shape, dtype=np.float64, buffer=_state.shm_f_next.buf)
 
-    _obstacle = np.frombuffer(obstacle_bytes, dtype=bool).reshape(nx, ny).copy()
-    _bounce_masks = [None] + [
+    _state.obstacle = np.frombuffer(obstacle_bytes, dtype=bool).reshape(nx, ny).copy()
+    _state.bounce_masks = [None] + [
         np.frombuffer(b, dtype=bool).reshape(nx, ny).copy()
         for b in bounce_masks_bytes
     ]
-    _inlet_feq = np.frombuffer(inlet_feq_bytes, dtype=np.float64).reshape(ny, 9).copy()
-    _cfg = cfg
-    _nx, _ny = nx, ny
+    _state.inlet_feq = np.frombuffer(inlet_feq_bytes, dtype=np.float64).reshape(ny, 9).copy()
+    _state.cfg = cfg
+    _state.nx, _state.ny = nx, ny
+
+    y = np.arange(ny)
+    for cy in set(int(CY[i]) for i in range(9) if CY[i] != 0):
+        _state.y_shift[cy] = (y - cy) % ny
 
 
-def _worker_collision(x_start: int, x_end: int) -> None:
-    f_slab = _np_f[x_start:x_end]
+def _worker_macro_collision(x_start: int, x_end: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Macroscopic + BGK collision on slab [x_start, x_end).
+    Fused into one pass so f is read once. Returns (rho, ux, uy) for the slab."""
+    f_slab = _state.f[x_start:x_end]
     rho, ux, uy = macroscopic(f_slab)
     feq = equilibrium(rho, ux, uy)
-    np.subtract(f_slab, (f_slab - feq) / _cfg.tau, out=_np_f_post[x_start:x_end])
-    _np_f_post[x_start:x_end][_obstacle[x_start:x_end]] = 0.0
+
+    fp = _state.f_post[x_start:x_end]
+    np.subtract(f_slab, feq, out=fp)
+    fp /= _state.cfg.tau
+    np.subtract(f_slab, fp, out=fp)
+    fp[_state.obstacle[x_start:x_end]] = 0.0
+
+    return rho, ux, uy
 
 
 def _worker_stream(x_start: int, x_end: int, is_inlet: bool, is_outlet: bool) -> None:
-    nx = _nx
+    nx = _state.nx
 
+    # -- streaming
     for i in range(9):
         cx, cy    = int(CX[i]), int(CY[i])
         src_start = x_start - cx
         src_end   = x_end   - cx
         if 0 <= src_start and src_end <= nx:
-            strip = _np_f_post[src_start:src_end, :, i]          # contiguous - no copy
+            strip = _state.f_post[src_start:src_end, :, i]   # contiguous — no copy
         else:
-            src_x = (np.arange(x_start, x_end) - cx) % nx        # wraps at domain edge
-            strip = _np_f_post[src_x, :, i]
+            src_x = (np.arange(x_start, x_end) - cx) % nx    # wraps at domain edge
+            strip = _state.f_post[src_x, :, i]
         if cy != 0:
-            strip = np.roll(strip, cy, axis=1)
-        _np_f_next[x_start:x_end, :, i] = strip
+            strip = strip[:, _state.y_shift[cy]]
+        _state.f_next[x_start:x_end, :, i] = strip
 
+    # -- bounce-back
     for i in range(1, 9):
-        bm = _bounce_masks[i][x_start:x_end]
-        _np_f_next[x_start:x_end, :, OPP[i]] = np.where(
+        bm = _state.bounce_masks[i][x_start:x_end]
+        _state.f_next[x_start:x_end, :, OPP[i]] = np.where(
             bm,
-            _np_f_post[x_start:x_end, :, i],
-            _np_f_next[x_start:x_end, :, OPP[i]],
+            _state.f_post[x_start:x_end, :, i],
+            _state.f_next[x_start:x_end, :, OPP[i]],
         )
 
-    _np_f_next[x_start:x_end][_obstacle[x_start:x_end]] = 0.0
+    # -- solid zeroing
+    _state.f_next[x_start:x_end][_state.obstacle[x_start:x_end]] = 0.0
 
-    _np_f_next[x_start:x_end, 0,  :] = _np_f_next[x_start:x_end, 1,  :]   # bottom zero-gradient
-    _np_f_next[x_start:x_end, -1, :] = _np_f_next[x_start:x_end, -2, :]  # top zero-gradient
+    # -- top / bottom zero-gradient
+    _state.f_next[x_start:x_end, 0,  :] = _state.f_next[x_start:x_end, 1,  :]
+    _state.f_next[x_start:x_end, -1, :] = _state.f_next[x_start:x_end, -2, :]
 
+    # -- inlet / outlet BCs (only for the boundary slabs)
     if is_inlet:
-        _np_f_next[0, :, :] = _inlet_feq
-        _np_f_next[0, _obstacle[0], :] = 0.0
+        _state.f_next[0, :, :] = _state.inlet_feq
+        _state.f_next[0, _state.obstacle[0], :] = 0.0
 
     if is_outlet:
-        _np_f_next[x_end - 1, :, :] = _np_f_next[x_end - 2, :, :]
-        _np_f_next[x_end - 1, _obstacle[x_end - 1], :] = 0.0
+        _state.f_next[x_end - 1, :, :] = _state.f_next[x_end - 2, :, :]
+        _state.f_next[x_end - 1, _state.obstacle[x_end - 1], :] = 0.0
 
 
-# ── ParallelLBM ───────────────────────────────────────────────────────────────
+# -- ParallelLBM ---------------------------------------------------------------
 
 class ParallelLBM:
     """Parallel LBM solver using multiprocessing + shared memory.
@@ -125,8 +147,7 @@ class ParallelLBM:
     ) -> None:
         self._cfg = cfg
         self._obstacle = obstacle
-        self._num_workers = num_workers
-        self._slabs = compute_slabs(cfg.nx, num_workers)
+        self._slabs = _compute_slabs(cfg.nx, num_workers)
 
         state = init_state(cfg, obstacle)
 
@@ -137,15 +158,11 @@ class ParallelLBM:
         self._shm_f_post = SharedMemory(create=True, size=nbytes)
         self._shm_f_next = SharedMemory(create=True, size=nbytes)
 
-        self._np_f      = np.ndarray(shape, dtype=np.float64, buffer=self._shm_f.buf)
-        self._np_f_post = np.ndarray(shape, dtype=np.float64, buffer=self._shm_f_post.buf)
-        self._np_f_next = np.ndarray(shape, dtype=np.float64, buffer=self._shm_f_next.buf)
+        self._f      = np.ndarray(shape, dtype=np.float64, buffer=self._shm_f.buf)
+        self._f_post = np.ndarray(shape, dtype=np.float64, buffer=self._shm_f_post.buf)
+        self._f_next = np.ndarray(shape, dtype=np.float64, buffer=self._shm_f_next.buf)
 
-        np.copyto(self._np_f, state.f)
-
-        obstacle_bytes      = obstacle.tobytes()
-        bounce_masks_bytes  = [bm.tobytes() for bm in state.bounce_masks[1:]]
-        inlet_feq_bytes     = state.inlet_feq.tobytes()
+        np.copyto(self._f, state.f)
 
         self._pool = Pool(
             processes=num_workers,
@@ -155,36 +172,35 @@ class ParallelLBM:
                 self._shm_f_post.name,
                 self._shm_f_next.name,
                 cfg.nx, cfg.ny,
-                obstacle_bytes,
-                bounce_masks_bytes,
-                inlet_feq_bytes,
+                obstacle.tobytes(),
+                [bm.tobytes() for bm in state.bounce_masks[1:]],
+                state.inlet_feq.tobytes(),
                 cfg,
             ),
         )
 
+        # Pre-build starmap arg tuples once — slabs never change after init
+        nx = cfg.nx
+        self._collision_args = [(s, e) for s, e in self._slabs]
+        self._stream_args    = [(s, e, s == 0, e == nx) for s, e in self._slabs]
+
     def step(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Advance one time step. Returns (rho, ux, uy) from the pre-step state."""
-        rho, ux, uy = macroscopic(self._np_f)
-
-        # Phase 1: collision - fully independent per slab
-        self._pool.starmap(_worker_collision,
-                           [(s, e) for s, e in self._slabs])
+        # Phase 1: macroscopic + collision fused — workers return their slab's rho/ux/uy
+        slabs_rho, slabs_ux, slabs_uy = zip(*self._pool.starmap(_worker_macro_collision, self._collision_args))
+        rho = np.concatenate(slabs_rho)
+        ux  = np.concatenate(slabs_ux)
+        uy  = np.concatenate(slabs_uy)
 
         # Phase 2: streaming + bounce-back + BCs
-        # Workers read ghost rows directly from shared f_post (zero IPC cost).
-        # The starmap barrier above guarantees phase 1 writes are complete.
-        nx = self._cfg.nx
-        self._pool.starmap(
-            _worker_stream,
-            [(s, e, s == 0, e == nx) for s, e in self._slabs],
-        )
+        self._pool.starmap(_worker_stream, self._stream_args)
 
-        np.copyto(self._np_f, self._np_f_next)
+        np.copyto(self._f, self._f_next)
         return rho, ux, uy
 
     @property
     def f(self) -> np.ndarray:
-        return self._np_f
+        return self._f
 
     def close(self) -> None:
         self._pool.terminate()

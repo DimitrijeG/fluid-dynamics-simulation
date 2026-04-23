@@ -1,4 +1,5 @@
 import argparse
+import time
 import fluid_dynamics as fd
 from fluid_dynamics import SimulationConfig, init_state, step, macroscopic, ParallelLBM, SnapshotBuffer
 
@@ -24,6 +25,7 @@ def run(cfg: SimulationConfig, obstacle, full_precision: bool = False):
     state = init_state(cfg, obstacle)
     buf   = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every, full_precision)
 
+    t0 = time.perf_counter()
     for t in range(cfg.steps):
         rho, ux, uy = step(state, cfg)
         if t % cfg.save_every == 0:
@@ -33,13 +35,16 @@ def run(cfg: SimulationConfig, obstacle, full_precision: bool = False):
 
     rho, ux, uy = macroscopic(state.f)
     buf.add(cfg.steps, ux, uy, rho)
+    sim_time = time.perf_counter() - t0
 
-    print(f"simulation done  |  buffer {buf.size_mb():.1f} MB  |  flushing …")
+    print(f"simulation done in {sim_time:.2f}s")
     buf.flush(state.obstacle, cfg.output_dir)
 
 
 def run_parallel(cfg: SimulationConfig, obstacle, num_workers: int, full_precision: bool = False):
     buf = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every, full_precision)
+
+    t0 = time.perf_counter()
     with ParallelLBM(cfg, obstacle, num_workers) as lbm:
         for t in range(cfg.steps):
             rho, ux, uy = lbm.step()
@@ -49,7 +54,9 @@ def run_parallel(cfg: SimulationConfig, obstacle, num_workers: int, full_precisi
                 buf.report(t, cfg.steps)
         rho, ux, uy = macroscopic(lbm.f)
         buf.add(cfg.steps, ux, uy, rho)
-    print(f"simulation done  |  buffer {buf.size_mb():.1f} MB  |  flushing …")
+    sim_time = time.perf_counter() - t0
+
+    print(f"simulation done in {sim_time:.2f}s")
     buf.flush(obstacle, cfg.output_dir)
 
 

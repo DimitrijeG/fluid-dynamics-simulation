@@ -130,7 +130,7 @@ pub fn init_state(cfg: &SimulationConfig, obstacle: Vec<bool>) -> LBMState {
     }
 }
 
-// Advances one time step. Returns (rho, ux, uy) from the pre-step state.
+// Advances one time step. Returns (rho, ux, uy) from the pre-step state
 pub fn step(state: &mut LBMState, cfg: &SimulationConfig) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let nx = state.nx;
     let ny = state.ny;
