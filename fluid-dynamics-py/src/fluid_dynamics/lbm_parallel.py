@@ -1,9 +1,11 @@
+import time
 import types
 import numpy as np
 from multiprocessing import Pool
 from multiprocessing.shared_memory import SharedMemory
 
 from fluid_dynamics.lbm import CX, CY, OPP, macroscopic, equilibrium, SimulationConfig, init_state
+from fluid_dynamics.stats import PhaseStats
 
 # Module-level singleton holding all per-worker state.
 # Must be global (not passed per-call) because worker functions must be
@@ -183,19 +185,35 @@ class ParallelLBM:
         nx = cfg.nx
         self._collision_args = [(s, e) for s, e in self._slabs]
         self._stream_args    = [(s, e, s == 0, e == nx) for s, e in self._slabs]
+        self.stats           = PhaseStats()
 
     def step(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Advance one time step. Returns (rho, ux, uy) from the pre-step state."""
+        t0 = time.perf_counter()
+
         # Phase 1: macroscopic + collision fused — workers return their slab's rho/ux/uy
         slabs_rho, slabs_ux, slabs_uy = zip(*self._pool.starmap(_worker_macro_collision, self._collision_args))
+        t1 = time.perf_counter()
+
         rho = np.concatenate(slabs_rho)
         ux  = np.concatenate(slabs_ux)
         uy  = np.concatenate(slabs_uy)
+        t2 = time.perf_counter()
 
         # Phase 2: streaming + bounce-back + BCs
         self._pool.starmap(_worker_stream, self._stream_args)
+        t3 = time.perf_counter()
 
         np.copyto(self._f, self._f_next)
+        t4 = time.perf_counter()
+
+        s = self.stats
+        s.collision_parallel += t1 - t0
+        s.concat             += t2 - t1
+        s.stream_parallel    += t3 - t2
+        s.copy               += t4 - t3
+        s.steps              += 1
+
         return rho, ux, uy
 
     @property
