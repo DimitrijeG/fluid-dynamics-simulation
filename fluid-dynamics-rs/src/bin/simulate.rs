@@ -107,18 +107,18 @@ fn main() {
             if t % 500 == 0 { buf.report(t, cfg.steps); }
         }
         let (rho, ux, uy) = macroscopic(&lbm.state);
-        buf.add(cfg.steps, ux, uy, rho);
+        buf.add(cfg.steps, &ux, &uy, &rho);
         println!("simulation done  |  buffer {:.1} MB  |  flushing …", buf.size_mb());
         buf.flush(&lbm.state.obstacle, &cfg.output_dir).expect("failed to write snapshots");
     } else {
         let mut state = init_state(&cfg, obstacle);
         for t in 0..cfg.steps {
             let (rho, ux, uy) = step(&mut state, &cfg);
-            if t % cfg.save_every == 0 { buf.add(t, ux, uy, rho); }
+            if t % cfg.save_every == 0 { buf.add(t, &ux, &uy, &rho); }
             if t % 500 == 0 { buf.report(t, cfg.steps); }
         }
         let (rho, ux, uy) = macroscopic(&state);
-        buf.add(cfg.steps, ux, uy, rho);
+        buf.add(cfg.steps, &ux, &uy, &rho);
         println!("simulation done  |  buffer {:.1} MB  |  flushing …", buf.size_mb());
         buf.flush(&state.obstacle, &cfg.output_dir).expect("failed to write snapshots");
     }

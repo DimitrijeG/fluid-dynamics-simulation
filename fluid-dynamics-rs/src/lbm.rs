@@ -20,12 +20,12 @@ pub struct SimulationConfig {
 }
 
 pub struct LBMState {
-    pub f: Vec<f64>,                   // nx * ny * 9
-    pub obstacle: Vec<bool>,           // nx * ny
-    pub bounce_masks: Vec<Vec<bool>>,  // [9][nx * ny], index 0 unused (all false)
-    pub inlet_feq: Vec<f64>,           // ny * 9
-    pub f_post: Vec<f64>,              // nx * ny * 9
-    pub f_next: Vec<f64>,              // nx * ny * 9
+    pub f: Vec<f64>,              // nx * ny * 9
+    pub obstacle: Vec<bool>,      // nx * ny
+    pub bounce_masks: Vec<bool>,  // 9 * nx * ny, layout [q * n + xy]; q=0 unused (all false)
+    pub inlet_feq: Vec<f64>,      // ny * 9
+    pub f_post: Vec<f64>,         // nx * ny * 9
+    pub f_next: Vec<f64>,         // nx * ny * 9
     pub nx: usize,
     pub ny: usize,
 }
@@ -93,8 +93,8 @@ pub fn init_state(cfg: &SimulationConfig, obstacle: Vec<bool>) -> LBMState {
         }
     }
 
-    // bounce_masks[q][xy]: fluid cell whose CX/CY neighbour is solid
-    let mut bounce_masks: Vec<Vec<bool>> = vec![vec![false; n]; 9];
+    // bounce_masks[q * n + xy]: fluid cell whose CX/CY neighbour is solid; q=0 unused
+    let mut bounce_masks = vec![false; 9 * n];
     for q in 1..9usize {
         let cx = CX[q];
         let cy = CY[q];
@@ -104,7 +104,7 @@ pub fn init_state(cfg: &SimulationConfig, obstacle: Vec<bool>) -> LBMState {
                 if !obstacle[xy] {
                     let nb_x = (x as i64 + cx as i64).rem_euclid(nx as i64) as usize;
                     let nb_y = (y as i64 + cy as i64).rem_euclid(ny as i64) as usize;
-                    bounce_masks[q][xy] = obstacle[nb_x * ny + nb_y];
+                    bounce_masks[q * n + xy] = obstacle[nb_x * ny + nb_y];
                 }
             }
         }
@@ -172,7 +172,7 @@ pub fn step(state: &mut LBMState, cfg: &SimulationConfig) -> (Vec<f64>, Vec<f64>
             state.f_next[base..base + 9].fill(0.0);
         } else {
             for q in 1..9usize {
-                if state.bounce_masks[q][xy] {
+                if state.bounce_masks[q * n + xy] {
                     state.f_next[base + OPP[q]] = state.f_post[base + q];
                 }
             }

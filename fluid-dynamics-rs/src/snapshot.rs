@@ -39,8 +39,8 @@ impl SnapshotBuffer {
         SnapshotBuffer { entries: Vec::new(), nx, ny, bytes_per_snap, est_total_mb, full_precision }
     }
 
-    pub fn add(&mut self, step: usize, ux: Vec<f64>, uy: Vec<f64>, rho: Vec<f64>) {
-        self.entries.push((step, ux, uy, rho));
+    pub fn add(&mut self, step: usize, ux: &[f64], uy: &[f64], rho: &[f64]) {
+        self.entries.push((step, ux.to_vec(), uy.to_vec(), rho.to_vec()));
     }
 
     pub fn size_mb(&self) -> f64 {

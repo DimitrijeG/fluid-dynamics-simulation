@@ -7,86 +7,63 @@ pub struct ParallelLBM {
     pub state: LBMState,
     cfg: SimulationConfig,
     pool: ThreadPool,
+    // Pre-allocated scratch — avoids per-step heap allocation.
+    rho: Vec<f64>,
+    ux: Vec<f64>,
+    uy: Vec<f64>,
 }
 
 impl ParallelLBM {
     pub fn new(cfg: SimulationConfig, obstacle: Vec<bool>, num_workers: usize) -> Self {
         let state = init_state(&cfg, obstacle);
+        let n = cfg.nx * cfg.ny;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(num_workers)
             .build()
             .expect("failed to build Rayon thread pool");
-        ParallelLBM { state, cfg, pool }
+        ParallelLBM {
+            state,
+            cfg,
+            pool,
+            rho: vec![0.0f64; n],
+            ux: vec![0.0f64; n],
+            uy: vec![0.0f64; n],
+        }
     }
 
-    /// Advance one time step. Returns (rho, ux, uy) from the pre-step state.
-    pub fn step(&mut self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-        // Disjoint field borrows - borrow checker tracks these separately.
-        parallel_step(&mut self.state, &self.cfg, &self.pool)
+    /// Advance one time step. Returns (rho, ux, uy) slices into pre-allocated scratch.
+    pub fn step(&mut self) -> (&[f64], &[f64], &[f64]) {
+        parallel_step(
+            &mut self.state,
+            &self.cfg,
+            &self.pool,
+            &mut self.rho,
+            &mut self.ux,
+            &mut self.uy,
+        );
+        (&self.rho, &self.ux, &self.uy)
     }
 }
 
-// Free function so `state`, `cfg`, and `pool` can be borrowed independently.
+// Free function so `state`, `cfg`, `pool`, and scratch buffers can be borrowed independently.
 fn parallel_step(
     state: &mut LBMState,
     cfg: &SimulationConfig,
     pool: &ThreadPool,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    rho: &mut Vec<f64>,
+    ux: &mut Vec<f64>,
+    uy: &mut Vec<f64>,
+) {
     let nx = state.nx;
     let ny = state.ny;
     let n = nx * ny;
     let tau = cfg.tau;
 
-    // ── macroscopic ──────────────────────────────────────────────────────────
-    let mut rho = vec![0.0f64; n];
-    let mut ux = vec![0.0f64; n];
-    let mut uy = vec![0.0f64; n];
-    pool.install(|| {
-        rho.par_iter_mut()
-            .zip(ux.par_iter_mut())
-            .zip(uy.par_iter_mut())
-            .zip(state.f.par_chunks(9))
-            .for_each(|(((r, vx), vy), chunk)| {
-                let mut rv = 0.0f64;
-                let mut mx = 0.0f64;
-                let mut my = 0.0f64;
-                for q in 0..9usize {
-                    rv += chunk[q];
-                    mx += chunk[q] * CX[q] as f64;
-                    my += chunk[q] * CY[q] as f64;
-                }
-                let safe = if rv > 0.0 { rv } else { 1.0 };
-                *r = rv;
-                *vx = mx / safe;
-                *vy = my / safe;
-            });
-    });
-
-    // ── equilibrium ──────────────────────────────────────────────────────────
-    let mut feq = vec![0.0f64; n * 9];
-    pool.install(|| {
-        feq.par_chunks_mut(9)
-            .zip(rho.par_iter())
-            .zip(ux.par_iter())
-            .zip(uy.par_iter())
-            .for_each(|(((chunk, &r), &vx0), &vy0)| {
-                let mut vx = vx0;
-                let mut vy = vy0;
-                let spd = (vx * vx + vy * vy).sqrt();
-                if spd > 0.4 {
-                    let scale = 0.4 / spd.max(1e-12);
-                    vx *= scale;
-                    vy *= scale;
-                }
-                let usq = vx * vx + vy * vy;
-                for q in 0..9usize {
-                    let cu = vx * CX[q] as f64 + vy * CY[q] as f64;
-                    chunk[q] = W[q] * r * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * usq);
-                }
-            });
-    });
-
-    // ── collision: BGK update; solid cells zeroed in the same pass ────────────
+    // ── fused macroscopic + equilibrium + collision ───────────────────────────
+    // All three phases are purely cell-local (no inter-cell reads), so they
+    // collapse into a single parallel pass with no intermediate allocations.
+    // Streaming is the first phase that reads neighbouring cells, so it must
+    // run after this barrier completes across all cells.
     {
         let f = &state.f;
         let obstacle = &state.obstacle;
@@ -95,14 +72,47 @@ fn parallel_step(
             f_post
                 .par_chunks_mut(9)
                 .zip(f.par_chunks(9))
-                .zip(feq.par_chunks(9))
+                .zip(rho.par_iter_mut())
+                .zip(ux.par_iter_mut())
+                .zip(uy.par_iter_mut())
                 .zip(obstacle.par_iter())
-                .for_each(|(((fp, fc), fq), &obs)| {
+                .for_each(|(((((fp, fc), r), vx_out), vy_out), &obs)| {
                     if obs {
                         fp.fill(0.0);
+                        *r = 0.0;
+                        *vx_out = 0.0;
+                        *vy_out = 0.0;
                     } else {
-                        for q in 0..9 {
-                            fp[q] = fc[q] - (fc[q] - fq[q]) / tau;
+                        // macroscopic
+                        let mut rv = 0.0f64;
+                        let mut mx = 0.0f64;
+                        let mut my = 0.0f64;
+                        for q in 0..9usize {
+                            rv += fc[q];
+                            mx += fc[q] * CX[q] as f64;
+                            my += fc[q] * CY[q] as f64;
+                        }
+                        let safe = if rv > 0.0 { rv } else { 1.0 };
+                        let mut vx = mx / safe;
+                        let mut vy = my / safe;
+                        *r = rv;
+                        *vx_out = vx;
+                        *vy_out = vy;
+
+                        // clamp speed to weakly-compressible regime
+                        let spd = (vx * vx + vy * vy).sqrt();
+                        if spd > 0.4 {
+                            let scale = 0.4 / spd.max(1e-12);
+                            vx *= scale;
+                            vy *= scale;
+                        }
+
+                        // equilibrium + BGK collision inline — no feq Vec needed
+                        let usq = vx * vx + vy * vy;
+                        for q in 0..9usize {
+                            let cu = vx * CX[q] as f64 + vy * CY[q] as f64;
+                            let fq = W[q] * rv * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * usq);
+                            fp[q] = fc[q] - (fc[q] - fq) / tau;
                         }
                     }
                 });
@@ -133,9 +143,9 @@ fn parallel_step(
         });
     }
 
-    // ── bounce-back + solid zeroing in one pass ───────────────────────────────
-    // q and OPP[q] are always distinct for q in 1..9, so bounce-back writes
-    // never conflict with streaming writes within the same cell.
+    // ── bounce-back + solid zeroing ───────────────────────────────────────────
+    // bounce_masks is flat [q * n + xy]; q and OPP[q] are always distinct for
+    // q in 1..9, so writes within a cell never conflict with streaming writes.
     {
         let f_post = &state.f_post;
         let bounce_masks = &state.bounce_masks;
@@ -152,7 +162,7 @@ fn parallel_step(
                         fn_chunk.fill(0.0);
                     } else {
                         for q in 1..9usize {
-                            if bounce_masks[q][xy] {
+                            if bounce_masks[q * n + xy] {
                                 fn_chunk[OPP[q]] = fp_chunk[q];
                             }
                         }
@@ -166,13 +176,13 @@ fn parallel_step(
         let f_next = &mut state.f_next;
         pool.install(|| {
             f_next.par_chunks_mut(ny * 9).for_each(|chunk| {
-                chunk.copy_within(9..18, 0);                        // y=0 ← y=1
-                chunk.copy_within((ny - 2) * 9..(ny - 1) * 9, (ny - 1) * 9); // y=ny-1 ← y=ny-2
+                chunk.copy_within(9..18, 0);
+                chunk.copy_within((ny - 2) * 9..(ny - 1) * 9, (ny - 1) * 9);
             });
         });
     }
 
-    // ── left/right BCs (single columns - sequential) ─────────────────────────
+    // ── left/right BCs (single columns — sequential) ─────────────────────────
     let inlet_feq = &state.inlet_feq;
     let obstacle = &state.obstacle;
     let f_next = &mut state.f_next;
@@ -197,5 +207,4 @@ fn parallel_step(
     }
 
     std::mem::swap(&mut state.f, &mut state.f_next);
-    (rho, ux, uy)
 }
