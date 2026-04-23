@@ -1,7 +1,10 @@
+use std::time::Instant;
+
 use rayon::prelude::*;
 use rayon::ThreadPool;
 
 use crate::lbm::{init_state, LBMState, SimulationConfig, CX, CY, OPP, W};
+use crate::stats::PhaseStats;
 
 pub struct ParallelLBM {
     pub state: LBMState,
@@ -11,6 +14,7 @@ pub struct ParallelLBM {
     rho: Vec<f64>,
     ux: Vec<f64>,
     uy: Vec<f64>,
+    pub stats: PhaseStats,
 }
 
 impl ParallelLBM {
@@ -28,6 +32,7 @@ impl ParallelLBM {
             rho: vec![0.0f64; n],
             ux:  vec![0.0f64; n],
             uy:  vec![0.0f64; n],
+            stats: PhaseStats::default(),
         }
     }
 
@@ -40,6 +45,7 @@ impl ParallelLBM {
             &mut self.rho,
             &mut self.ux,
             &mut self.uy,
+            &mut self.stats,
         );
         (&self.rho, &self.ux, &self.uy)
     }
@@ -53,7 +59,9 @@ fn parallel_step(
     rho: &mut Vec<f64>,
     ux: &mut Vec<f64>,
     uy: &mut Vec<f64>,
+    stats: &mut PhaseStats,
 ) {
+    let t0 = Instant::now();
     let nx = state.nx;
     let ny = state.ny;
     let n  = nx * ny;
@@ -108,7 +116,9 @@ fn parallel_step(
                 });
         });
     }
+    stats.macro_collision_parallel += t0.elapsed();
 
+    let t1 = Instant::now();
     // Phase 2: streaming + bounce-back (per x-column)
     {
         let f_post       = &state.f_post;
@@ -146,7 +156,9 @@ fn parallel_step(
                 });
         });
     }
+    stats.stream_bounce_parallel += t1.elapsed();
 
+    let t2 = Instant::now();
     // top / bottom zero-gradient
     for x in 0..nx {
         let base = x * ny * 9;
@@ -175,6 +187,10 @@ fn parallel_step(
             f_next[last * 9..last * 9 + 9].fill(0.0);
         }
     }
+    stats.boundary_sequential += t2.elapsed();
 
+    let t3 = Instant::now();
     std::mem::swap(&mut state.f, &mut state.f_next);
+    stats.swap_sequential += t3.elapsed();
+    stats.steps += 1;
 }
