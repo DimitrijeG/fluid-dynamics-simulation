@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import imageio
 
-from sim.snapshot import read_snapshot
+from fluid_dynamics import read_snapshot
 
 OUTPUT_DIR  = "../simulations/"
 CMAP_SPEED  = plt.get_cmap("inferno")

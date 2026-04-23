@@ -2,7 +2,7 @@ import numpy as np
 from multiprocessing import Pool
 from multiprocessing.shared_memory import SharedMemory
 
-from sim.lbm import CX, CY, OPP, macroscopic, equilibrium, SimulationConfig, init_state
+from fluid_dynamics.lbm import CX, CY, OPP, macroscopic, equilibrium, SimulationConfig, init_state
 
 # Per-worker globals - set once by _worker_init, read by _worker_collision/_worker_stream
 _shm_f = _shm_f_post = _shm_f_next = None

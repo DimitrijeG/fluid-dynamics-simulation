@@ -1,17 +1,15 @@
 import argparse
-import sim.geometry as geo
-from sim.lbm import SimulationConfig, init_state, step, macroscopic
-from sim.lbm_parallel import ParallelLBM
-from sim.snapshot import SnapshotBuffer
+import fluid_dynamics as fd
+from fluid_dynamics import SimulationConfig, init_state, step, macroscopic, ParallelLBM, SnapshotBuffer
 
 
 PRESETS = {
-    "0012": geo.naca0012,
-    "0015": geo.naca0015,
-    "2412": geo.naca2412,
-    "2415": geo.naca2415,
-    "4412": geo.naca4412,
-    "6409": geo.naca6409,
+    "0012": fd.naca0012,
+    "0015": fd.naca0015,
+    "2412": fd.naca2412,
+    "2415": fd.naca2415,
+    "4412": fd.naca4412,
+    "6409": fd.naca6409,
 }
 
 
@@ -33,7 +31,7 @@ def run(cfg: SimulationConfig, obstacle, full_precision: bool = False):
         if t % 500 == 0:
             buf.report(t, cfg.steps)
 
-    rho, ux, uy = macroscopic(state.f) # final iteration without step
+    rho, ux, uy = macroscopic(state.f)
     buf.add(cfg.steps, ux, uy, rho)
 
     print(f"simulation done  |  buffer {buf.size_mb():.1f} MB  |  flushing …")
@@ -56,7 +54,7 @@ def run_parallel(cfg: SimulationConfig, obstacle, num_workers: int, full_precisi
 
 
 def main():
-    d = SimulationConfig(nx=400, ny=100, steps=2500, tau=0.53, u_in=0.15, output_dir="../simulations/latest")   # defaults
+    d = SimulationConfig(nx=400, ny=100, steps=2500, tau=0.53, u_in=0.15, output_dir="../simulations/latest")
 
     parser = argparse.ArgumentParser(description="LBM airfoil simulation")
     parser.add_argument("--naca",      default="2412",
