@@ -4,8 +4,8 @@ from matplotlib.path import Path
 
 def naca4_obstacle(nx: int, ny: int,
                    M: float, P: float, T: float,
-                   chord: int  = 80,
-                   angle_deg: float = 12.0,
+                   chord: int,
+                   angle_deg: float,
                    cx_frac: float = 0.35,
                    cy_frac: float = 0.5) -> np.ndarray:
     """

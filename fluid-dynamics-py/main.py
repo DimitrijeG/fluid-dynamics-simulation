@@ -1,7 +1,10 @@
 import argparse
+import os
 import sim.geometry as geo
 from sim.lbm import SimulationConfig, init_state, step, macroscopic
+from sim.lbm_parallel import ParallelLBM
 from sim.snapshot import SnapshotBuffer
+
 
 PRESETS = {
     "0012": geo.naca0012,
@@ -17,7 +20,7 @@ def build_obstacle(args, cfg: SimulationConfig):
     fn = PRESETS.get(args.naca)
     if fn is None:
         raise ValueError(f"Unknown preset '{args.naca}'. Choose from: {', '.join(PRESETS)}")
-    return fn(cfg.nx, cfg.ny, angle_deg=args.angle)
+    return fn(cfg.nx, cfg.ny, angle_deg=args.angle, chord=args.chord)
 
 
 def run(cfg: SimulationConfig, obstacle):
@@ -38,8 +41,23 @@ def run(cfg: SimulationConfig, obstacle):
     buf.flush(state.obstacle, cfg.output_dir)
 
 
+def run_parallel(cfg: SimulationConfig, obstacle, num_workers: int):
+    buf = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every)
+    with ParallelLBM(cfg, obstacle, num_workers) as lbm:
+        for t in range(cfg.steps):
+            rho, ux, uy = lbm.step()
+            if t % cfg.save_every == 0:
+                buf.add(t, ux, uy, rho)
+            if t % 500 == 0:
+                buf.report(t, cfg.steps)
+        rho, ux, uy = macroscopic(lbm.f)
+        buf.add(cfg.steps, ux, uy, rho)
+    print(f"simulation done  |  buffer {buf.size_mb():.1f} MB  |  flushing …")
+    buf.flush(obstacle, cfg.output_dir)
+
+
 def main():
-    d = SimulationConfig(nx=400, ny=100, steps=2500, tau=0.53, u_in=0.15, output_dir="../simulation")   # defaults
+    d = SimulationConfig(nx=400, ny=100, steps=2500, tau=0.53, u_in=0.15, output_dir="../simulations/latest")   # defaults
 
     parser = argparse.ArgumentParser(description="LBM airfoil simulation")
     parser.add_argument("--naca",      default="2412",
@@ -55,6 +73,12 @@ def main():
     parser.add_argument("--nx",        type=int,   default=d.nx)
     parser.add_argument("--ny",        type=int,   default=d.ny)
     parser.add_argument("--out",       default=d.output_dir, dest="output_dir")
+    parser.add_argument("--chord",     type=int,   default=160,
+                        help="chord length in lattice cells  [%(default)s]")
+    parser.add_argument("--parallel",  action="store_true",
+                        help="use parallel solver (multiprocessing)")
+    parser.add_argument("--workers",   type=int, default=os.cpu_count(),
+                        help="number of worker processes for --parallel  [%(default)s]")
     args = parser.parse_args()
 
     if args.tau <= 0.5:
@@ -70,11 +94,15 @@ def main():
     nu = (cfg.tau - 0.5) / 3
     print(f"NACA {args.naca.upper()}  |  AoA {args.angle}°  |  "
           f"tau {cfg.tau}  u_in {cfg.u_in}  |  "
-          f"Re ≈ {cfg.u_in * 80 / nu:.0f}  |  "
+          f"Re ≈ {cfg.u_in * args.chord / nu:.0f}  |  "
           f"{cfg.steps} steps")
 
     obstacle = build_obstacle(args, cfg)
-    run(cfg, obstacle)
+    if args.parallel:
+        print(f"parallel  |  workers {args.workers}")
+        run_parallel(cfg, obstacle, args.workers)
+    else:
+        run(cfg, obstacle)
 
 
 if __name__ == "__main__":

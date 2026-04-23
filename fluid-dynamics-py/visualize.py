@@ -8,7 +8,7 @@ import numpy as np
 import imageio
 
 
-OUTPUT_DIR  = "../simulation"
+OUTPUT_DIR  = "../simulations/"
 CMAP_SPEED  = plt.get_cmap("inferno")
 CMAP_VORTEX = plt.get_cmap("RdBu_r")
 
@@ -135,16 +135,18 @@ def animate(directory: str, output_path: str, fps: int = 30):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir",     default=OUTPUT_DIR)
+    parser.add_argument("--simulation", default="latest", help="simulation name")
+    parser.add_argument("--dir", default=OUTPUT_DIR, help="directory containing simulations")
     parser.add_argument("--animate", action="store_true")
     parser.add_argument("--output",  default=None)
     parser.add_argument("--fps",     type=int, default=30)
     args = parser.parse_args()
 
+    sim_dir = os.path.join(args.dir, args.simulation) if args.simulation else args.dir
     if args.animate:
-        animate(args.dir, args.output or "animation.mp4", fps=args.fps)
+        animate(sim_dir, args.output or "animation.mp4", fps=args.fps)
     else:
-        play(args.dir, fps=args.fps)
+        play(sim_dir, fps=args.fps)
 
 
 if __name__ == "__main__":
