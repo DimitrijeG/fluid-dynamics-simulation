@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import imageio
 
+from sim.snapshot import read_snapshot
 
 OUTPUT_DIR  = "../simulations/"
 CMAP_SPEED  = plt.get_cmap("inferno")
@@ -14,9 +15,7 @@ CMAP_VORTEX = plt.get_cmap("RdBu_r")
 
 
 def load_snapshot(path: str) -> dict:
-    d        = np.load(path)
-    ux, uy   = d["ux"], d["uy"]
-    obstacle = d["obstacle"].astype(bool)
+    _step, _nx, _ny, ux, uy, _rho, obstacle = read_snapshot(path)
     speed     = np.sqrt(ux**2 + uy**2)
     vorticity = np.gradient(uy, axis=0) - np.gradient(ux, axis=1)
     speed[obstacle]     = 0.0
@@ -25,7 +24,7 @@ def load_snapshot(path: str) -> dict:
 
 
 def sorted_snapshots(directory: str) -> list:
-    paths = sorted(glob.glob(os.path.join(directory, "step_*.npz")))
+    paths = sorted(glob.glob(os.path.join(directory, "step_*.bin")))
     if not paths:
         raise FileNotFoundError(f"No snapshots found in '{directory}'")
     return paths

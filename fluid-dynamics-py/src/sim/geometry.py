@@ -38,10 +38,7 @@ def naca4_obstacle(nx: int, ny: int,
         np.column_stack([xi.ravel(), yi.ravel()])
     ).reshape(nx, ny)
 
-    walls = np.zeros((nx, ny), dtype=bool)
-    walls[:, 0]  = True
-    walls[:, -1] = True
-    return airfoil | walls
+    return airfoil
 
 
 def _outline(M: float, P: float, T: float, n: int = 200) -> np.ndarray:

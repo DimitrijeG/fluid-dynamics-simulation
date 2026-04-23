@@ -1,5 +1,4 @@
 import argparse
-import os
 import sim.geometry as geo
 from sim.lbm import SimulationConfig, init_state, step, macroscopic
 from sim.lbm_parallel import ParallelLBM
@@ -23,9 +22,9 @@ def build_obstacle(args, cfg: SimulationConfig):
     return fn(cfg.nx, cfg.ny, angle_deg=args.angle, chord=args.chord)
 
 
-def run(cfg: SimulationConfig, obstacle):
+def run(cfg: SimulationConfig, obstacle, full_precision: bool = False):
     state = init_state(cfg, obstacle)
-    buf   = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every)
+    buf   = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every, full_precision)
 
     for t in range(cfg.steps):
         rho, ux, uy = step(state, cfg)
@@ -41,8 +40,8 @@ def run(cfg: SimulationConfig, obstacle):
     buf.flush(state.obstacle, cfg.output_dir)
 
 
-def run_parallel(cfg: SimulationConfig, obstacle, num_workers: int):
-    buf = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every)
+def run_parallel(cfg: SimulationConfig, obstacle, num_workers: int, full_precision: bool = False):
+    buf = SnapshotBuffer(cfg.nx, cfg.ny, cfg.steps, cfg.save_every, full_precision)
     with ParallelLBM(cfg, obstacle, num_workers) as lbm:
         for t in range(cfg.steps):
             rho, ux, uy = lbm.step()
@@ -75,10 +74,10 @@ def main():
     parser.add_argument("--out",       default=d.output_dir, dest="output_dir")
     parser.add_argument("--chord",     type=int,   default=160,
                         help="chord length in lattice cells  [%(default)s]")
-    parser.add_argument("--parallel",  action="store_true",
-                        help="use parallel solver (multiprocessing)")
-    parser.add_argument("--workers",   type=int, default=os.cpu_count(),
-                        help="number of worker processes for --parallel  [%(default)s]")
+    parser.add_argument("--workers",   type=int, default=1,
+                        help="worker processes (1 = sequential)  [%(default)s]")
+    parser.add_argument("--full-precision", action="store_true", dest="full_precision",
+                        help="save snapshots as f64 instead of f32")
     args = parser.parse_args()
 
     if args.tau <= 0.5:
@@ -98,11 +97,11 @@ def main():
           f"{cfg.steps} steps")
 
     obstacle = build_obstacle(args, cfg)
-    if args.parallel:
+    if args.workers > 1:
         print(f"parallel  |  workers {args.workers}")
-        run_parallel(cfg, obstacle, args.workers)
+        run_parallel(cfg, obstacle, args.workers, args.full_precision)
     else:
-        run(cfg, obstacle)
+        run(cfg, obstacle, args.full_precision)
 
 
 if __name__ == "__main__":

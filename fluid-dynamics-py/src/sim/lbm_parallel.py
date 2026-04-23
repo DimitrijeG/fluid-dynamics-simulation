@@ -4,7 +4,7 @@ from multiprocessing.shared_memory import SharedMemory
 
 from sim.lbm import CX, CY, OPP, macroscopic, equilibrium, SimulationConfig, init_state
 
-# Per-worker globals — set once by _worker_init, read by _worker_collision/_worker_stream
+# Per-worker globals - set once by _worker_init, read by _worker_collision/_worker_stream
 _shm_f = _shm_f_post = _shm_f_next = None
 _np_f  = _np_f_post  = _np_f_next  = None
 _obstacle = _bounce_masks = _inlet_feq = _cfg = None
@@ -77,7 +77,7 @@ def _worker_stream(x_start: int, x_end: int, is_inlet: bool, is_outlet: bool) ->
         src_start = x_start - cx
         src_end   = x_end   - cx
         if 0 <= src_start and src_end <= nx:
-            strip = _np_f_post[src_start:src_end, :, i]          # contiguous — no copy
+            strip = _np_f_post[src_start:src_end, :, i]          # contiguous - no copy
         else:
             src_x = (np.arange(x_start, x_end) - cx) % nx        # wraps at domain edge
             strip = _np_f_post[src_x, :, i]
@@ -94,6 +94,9 @@ def _worker_stream(x_start: int, x_end: int, is_inlet: bool, is_outlet: bool) ->
         )
 
     _np_f_next[x_start:x_end][_obstacle[x_start:x_end]] = 0.0
+
+    _np_f_next[x_start:x_end, 0,  :] = _np_f_next[x_start:x_end, 1,  :]   # bottom zero-gradient
+    _np_f_next[x_start:x_end, -1, :] = _np_f_next[x_start:x_end, -2, :]  # top zero-gradient
 
     if is_inlet:
         _np_f_next[0, :, :] = _inlet_feq
@@ -163,7 +166,7 @@ class ParallelLBM:
         """Advance one time step. Returns (rho, ux, uy) from the pre-step state."""
         rho, ux, uy = macroscopic(self._np_f)
 
-        # Phase 1: collision — fully independent per slab
+        # Phase 1: collision - fully independent per slab
         self._pool.starmap(_worker_collision,
                            [(s, e) for s, e in self._slabs])
 
