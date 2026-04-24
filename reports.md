@@ -25,7 +25,7 @@ Measured by benchmarking code portions with a single worker.
 
 $$S(p) = \frac{1}{f_s + \dfrac{1 - f_s}{p}}$$
 
-Tests are performed on a grid `800x200` with `1000` steps. Theoretical maximal speedup at ∞ cores would be:
+Tests are performed on a grid `800x200` with `1000` steps. Theoretical maximal speedup at ∞ cores is:
 - Python `52x`
 - Rust `769x`
 
@@ -55,7 +55,9 @@ $$S_G(p) = p - f_s(p - 1)$$
 
 $$E(p) = \frac{S_G(p)}{p}$$
 
-Tests are performed with the fixed `Ny=200` with `1000` steps.
+Tests are performed with the fixed `Ny=200` with `1000` steps. Theoretical efficiency at p → ∞ is:
+- Python: 98.07%
+- Rust: 99.87%
 
 #### Python
 
@@ -80,6 +82,8 @@ Tests are performed with the fixed `Ny=200` with `1000` steps.
 ## Summary
 
 Python speedup and efficiency collapses because multiprocessing IPC overhead (pickling/unpickling arrays between processes) grows with grid size - at Nx=1600 it is moving 4× more data per step than at Nx=400. Rust threads share memory so they don't pay that cost.
+
+The measured `f_s = 1.93%` for Python is correct but incomplete. The benchmark timer wraps the entire `starmap` call as "parallel time", which means IPC serialization, pipe transfer, and barrier wait (waiting for the slowest worker) are all hidden inside the parallel bucket rather than counted as sequential overhead. This is why the effective serial fraction grows with worker count (1.93% at 1 worker → ~7.8% at 8 workers) and why measured speedup falls short of Amdahl's prediction. Rust is unaffected because Rayon threads share memory — there is no serialization and the work-stealing scheduler eliminates the barrier wait.
 
 ## Visualizations
 
